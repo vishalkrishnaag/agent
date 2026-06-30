@@ -1,0 +1,15 @@
+{
+  "_comment": "Patterns use {{folder.<role>}} placeholders resolved from project_config at runtime. Edit folder roles via agent_set_project_config or agent/config.env.",
+  "codebase.source":       ["{{folder.source}}/**"],
+  "codebase.state_machine":["{{folder.source}}/statemachine/**"],
+  "codebase.migrations":   ["{{folder.migrations}}/**/*.sql", "{{folder.migrations}}/**/*.py"],
+  "codebase.mapper":       ["{{folder.source}}/mapper/**"],
+  "codebase.canonical":    ["{{folder.source}}/canonical/**"],
+  "codebase.config":       ["{{folder.config}}/**"],
+  "codebase.middleware":   ["{{folder.source}}/middleware/**"],
+  "codebase.handlers":     ["{{folder.source}}/**/handler*", "{{folder.source}}/**/*handler*"],
+  "codebase.models":       ["{{folder.source}}/**/model*", "{{folder.models}}/**"],
+  "codebase.tests":        ["{{folder.tests}}/**"],
+  "codebase.docs":         ["{{folder.docs}}/**/*.md", "{{folder.docs}}/**/*.rst"],
+  "codebase.api":          ["{{folder.api}}/**/*.yaml", "{{folder.api}}/**/*.json"]
+}

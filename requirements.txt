@@ -1,0 +1,13 @@
+mcp>=1.28.0
+httpx>=0.28.0
+tenacity>=9.0.0
+watchdog>=6.0.0
+gitpython>=3.1.50
+aiosqlite>=0.22.0
+openpyxl>=3.1.0
+beautifulsoup4>=4.15.0
+lxml>=5.0.0
+PyYAML>=6.0.1
+starlette>=0.41.0
+uvicorn>=0.32.0
+sse-starlette>=2.1.0
