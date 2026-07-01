@@ -15,6 +15,7 @@ from pathlib import Path
 
 from agent._bootstrap import PROJECT_ROOT as _root  # sets sys.path
 from agent.communication.db import AgentError
+from agent.utilities.workroot import resolve_root
 
 # File extensions to search by default — avoids binary and generated files
 _DEFAULT_EXTENSIONS = {
@@ -36,6 +37,7 @@ def search_code(
     max_results: int = 100,
     context_lines: int = 0,
     case_sensitive: bool = False,
+    session_id: str | None = None,
 ) -> dict:
     """
     Search project files for pattern (regex). Returns matching lines with file+line info.
@@ -48,17 +50,20 @@ def search_code(
         max_results:   Cap on number of matches returned.
         context_lines: Lines of context to include before/after each match.
         case_sensitive: Default False.
+        session_id:    If set and the session has a worktree, search there instead of the main root.
     """
+    root = resolve_root(session_id=session_id)
+
     # Try ripgrep first (much faster on large codebases)
-    rg_result = _rg_search(pattern, folder, file_glob, extensions, max_results, case_sensitive)
+    rg_result = _rg_search(pattern, folder, file_glob, extensions, max_results, case_sensitive, root)
     if rg_result is not None:
         return rg_result
 
     # Fall back to Python search
-    return _py_search(pattern, folder, file_glob, extensions, max_results, context_lines, case_sensitive)
+    return _py_search(pattern, folder, file_glob, extensions, max_results, context_lines, case_sensitive, root)
 
 
-def _rg_search(pattern, folder, file_glob, extensions, max_results, case_sensitive) -> dict | None:
+def _rg_search(pattern, folder, file_glob, extensions, max_results, case_sensitive, root: Path) -> dict | None:
     """Attempt ripgrep search. Returns None if rg not available."""
     try:
         cmd = ["rg", "--json", "-m", str(max_results)]
@@ -73,7 +78,7 @@ def _rg_search(pattern, folder, file_glob, extensions, max_results, case_sensiti
             for ext in _DEFAULT_EXTENSIONS:
                 cmd += ["--glob", f"*{ext}"]
 
-        search_root = str(_root / folder) if folder else str(_root)
+        search_root = str(root / folder) if folder else str(root)
         cmd += ["--", pattern, search_root]
 
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
@@ -85,7 +90,7 @@ def _rg_search(pattern, folder, file_glob, extensions, max_results, case_sensiti
                 if obj.get("type") == "match":
                     data = obj["data"]
                     matches.append({
-                        "file": str(Path(data["path"]["text"]).relative_to(_root)),
+                        "file": str(Path(data["path"]["text"]).relative_to(root)),
                         "line": data["line_number"],
                         "text": data["lines"]["text"].rstrip("\n"),
                     })
@@ -105,7 +110,7 @@ def _rg_search(pattern, folder, file_glob, extensions, max_results, case_sensiti
         return None
 
 
-def _py_search(pattern, folder, file_glob, extensions, max_results, context_lines, case_sensitive) -> dict:
+def _py_search(pattern, folder, file_glob, extensions, max_results, context_lines, case_sensitive, root: Path) -> dict:
     """Pure-Python regex search."""
     flags = 0 if case_sensitive else re.IGNORECASE
     try:
@@ -113,7 +118,7 @@ def _py_search(pattern, folder, file_glob, extensions, max_results, context_line
     except re.error as exc:
         raise AgentError(f"Invalid regex pattern: {exc}", "INVALID_REGEX")
 
-    search_root = _root / folder if folder else _root
+    search_root = root / folder if folder else root
 
     if file_glob:
         candidate_files = list(search_root.glob(file_glob))
@@ -138,7 +143,7 @@ def _py_search(pattern, folder, file_glob, extensions, max_results, context_line
         for lineno, line in enumerate(lines, 1):
             if regex.search(line):
                 entry = {
-                    "file": str(path.relative_to(_root)),
+                    "file": str(path.relative_to(root)),
                     "line": lineno,
                     "text": line.rstrip(),
                 }
@@ -166,11 +171,14 @@ def _py_search(pattern, folder, file_glob, extensions, max_results, context_line
     }
 
 
-def get_project_structure(max_depth: int = 4) -> dict:
+def get_project_structure(max_depth: int = 4, session_id: str | None = None) -> dict:
     """
-    Return a nested dict representing the project directory tree.
+    Return a nested dict representing the project directory tree
+    (the session's worktree if it has one, otherwise the main root).
     Skips hidden dirs, node_modules, vendor, __pycache__, .venv, etc.
     """
+    root = resolve_root(session_id=session_id)
+
     def _walk(path: Path, depth: int) -> dict:
         if depth == 0:
             return {"...": None}
@@ -190,6 +198,6 @@ def get_project_structure(max_depth: int = 4) -> dict:
         return result
 
     return {
-        "root": str(_root),
-        "structure": _walk(_root, max_depth),
+        "root": str(root),
+        "structure": _walk(root, max_depth),
     }

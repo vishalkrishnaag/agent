@@ -16,6 +16,7 @@ from pathlib import Path
 
 from agent._bootstrap import TARGET_PROJECT_ROOT as _root  # sets sys.path
 from agent.communication.db import AgentError, get_project_config
+from agent.utilities.workroot import resolve_root
 
 # Extensions we'll read as text (binary files are skipped)
 _TEXT_EXTENSIONS = {
@@ -29,25 +30,34 @@ _SKIP_DIRS = {
     "dist", "build", ".next", "coverage",
 }
 
-# Max file size to return in full (bytes). Larger files are truncated.
-_MAX_READ_BYTES = 200_000
+# Max file size to return in full (bytes). Larger files are truncated —
+# kept conservative on purpose: a full 200KB read burns tens of thousands of
+# tokens. Callers should use offset_line/limit_lines to read a slice of large
+# files instead of relying on this cap to hand back "most of" a huge file.
+_MAX_READ_BYTES = 60_000
 
 
-def _safe_path(rel_path: str) -> Path:
-    """Resolve a relative path and ensure it stays inside the project root."""
-    p = (_root / rel_path).resolve()
-    if not p.is_relative_to(_root):
+def _safe_path(rel_path: str, session_id: str | None = None) -> Path:
+    """
+    Resolve a relative path against the session's worktree (if any) and ensure
+    it stays inside that root. Falls back to the main project root when the
+    session has no worktree, or when called without a session_id.
+    """
+    root = resolve_root(session_id=session_id)
+    p = (root / rel_path).resolve()
+    if not p.is_relative_to(root):
         raise AgentError(f"Path '{rel_path}' is outside project root", "PATH_TRAVERSAL")
     return p
 
 
-def read_file(rel_path: str, offset_line: int = 0, limit_lines: int = 0) -> dict:
+def read_file(rel_path: str, offset_line: int = 0, limit_lines: int = 0,
+              session_id: str | None = None) -> dict:
     """
     Read a project file. Returns content as text.
     offset_line / limit_lines allow reading a slice (1-based, like cat -n).
     Binary files return a note instead of content.
     """
-    path = _safe_path(rel_path)
+    path = _safe_path(rel_path, session_id)
     if not path.exists():
         raise AgentError(f"File not found: {rel_path}", "FILE_NOT_FOUND")
     if not path.is_file():
@@ -90,12 +100,13 @@ def read_file(rel_path: str, offset_line: int = 0, limit_lines: int = 0) -> dict
     }
 
 
-def write_file(rel_path: str, content: str, create_dirs: bool = True) -> dict:
+def write_file(rel_path: str, content: str, create_dirs: bool = True,
+               session_id: str | None = None) -> dict:
     """
     Write content to a project file. Creates parent directories if needed.
     Returns the file path and line count written.
     """
-    path = _safe_path(rel_path)
+    path = _safe_path(rel_path, session_id)
 
     if create_dirs:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -112,12 +123,13 @@ def write_file(rel_path: str, content: str, create_dirs: bool = True) -> dict:
     }
 
 
-def patch_file(rel_path: str, old_string: str, new_string: str) -> dict:
+def patch_file(rel_path: str, old_string: str, new_string: str,
+               session_id: str | None = None) -> dict:
     """
     Replace the first occurrence of old_string with new_string in a file.
     Safer than write_file for targeted edits — leaves the rest of the file intact.
     """
-    path = _safe_path(rel_path)
+    path = _safe_path(rel_path, session_id)
     if not path.exists():
         raise AgentError(f"File not found: {rel_path}", "FILE_NOT_FOUND")
 
@@ -139,12 +151,14 @@ def patch_file(rel_path: str, old_string: str, new_string: str) -> dict:
     return {"patched": True, "path": rel_path}
 
 
-def list_files(folder: str = "", pattern: str = "**/*", max_results: int = 200) -> dict:
+def list_files(folder: str = "", pattern: str = "**/*", max_results: int = 200,
+               session_id: str | None = None) -> dict:
     """
     List files under a project folder matching a glob pattern.
     Returns relative paths sorted alphabetically.
     """
-    search_root = _safe_path(folder) if folder else _root
+    root = resolve_root(session_id=session_id)
+    search_root = _safe_path(folder, session_id) if folder else root
     if not search_root.is_dir():
         raise AgentError(f"Not a directory: {folder}", "NOT_A_DIR")
 
@@ -154,7 +168,7 @@ def list_files(folder: str = "", pattern: str = "**/*", max_results: int = 200) 
             continue
         if any(skip in p.parts for skip in _SKIP_DIRS):
             continue
-        files.append(str(p.relative_to(_root)))
+        files.append(str(p.relative_to(root)))
         if len(files) >= max_results:
             break
 
@@ -167,18 +181,19 @@ def list_files(folder: str = "", pattern: str = "**/*", max_results: int = 200) 
     }
 
 
-def get_diff(rel_path: str = None) -> dict:
+def get_diff(rel_path: str | None = None, session_id: str | None = None) -> dict:
     """
     Return current git diff — either for the whole working tree or a single file.
     Useful to review changes before calling complete_sub_feature.
     """
+    root = resolve_root(session_id=session_id)
     try:
-        cmd = ["git", "-C", str(_root), "diff", "--stat"]
+        cmd = ["git", "-C", str(root), "diff", "--stat"]
         if rel_path:
             cmd += ["--", rel_path]
         stat = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
 
-        cmd2 = ["git", "-C", str(_root), "diff"]
+        cmd2 = ["git", "-C", str(root), "diff"]
         if rel_path:
             cmd2 += ["--", rel_path]
         diff = subprocess.run(cmd2, capture_output=True, text=True, timeout=15)
@@ -216,9 +231,10 @@ def _get_formatter(ext: str) -> list[str]:
     return _DEFAULT_FORMATTERS.get(ext, [])
 
 
-def format_file(rel_path: str) -> dict:
+def format_file(rel_path: str, session_id: str | None = None) -> dict:
     """Run the appropriate code formatter for the file's language."""
-    path = _safe_path(rel_path)
+    root = resolve_root(session_id=session_id)
+    path = _safe_path(rel_path, session_id)
     ext = path.suffix.lower()
 
     cmd_template = _get_formatter(ext)
@@ -227,7 +243,7 @@ def format_file(rel_path: str) -> dict:
 
     cmd = [c.replace("{file}", str(path)) for c in cmd_template]
     try:
-        result = subprocess.run(cmd, cwd=str(_root), capture_output=True, text=True, timeout=30)
+        result = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, timeout=30)
         return {
             "formatted": result.returncode == 0,
             "path": rel_path,
@@ -246,9 +262,9 @@ def format_file(rel_path: str) -> dict:
         return {"formatted": False, "note": "Formatter timed out after 30s"}
 
 
-def delete_file(rel_path: str) -> dict:
+def delete_file(rel_path: str, session_id: str | None = None) -> dict:
     """Delete a project file. Only works on files (not directories)."""
-    path = _safe_path(rel_path)
+    path = _safe_path(rel_path, session_id)
     if not path.exists():
         raise AgentError(f"File not found: {rel_path}", "FILE_NOT_FOUND")
     if not path.is_file():

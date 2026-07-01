@@ -45,7 +45,11 @@ def _protected() -> set[str]:
 def _run(args: list[str], cwd: Path, timeout: int = 30) -> tuple[int, str, str]:
     try:
         r = subprocess.run(["git"] + args, cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
-        return r.returncode, r.stdout.strip(), r.stderr.strip()
+        # rstrip only — `git status --porcelain` and `git diff --stat` use a
+        # meaningful leading space on unstaged/untracked lines (e.g. " M path").
+        # A blanket .strip() eats that space off the first line and truncates
+        # the first file name by one character when parsed positionally below.
+        return r.returncode, r.stdout.rstrip(), r.stderr.strip()
     except subprocess.TimeoutExpired:
         raise AgentError(f"git {args[0]} timed out after {timeout}s", "GIT_TIMEOUT")
     except FileNotFoundError:

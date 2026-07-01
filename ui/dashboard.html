@@ -92,6 +92,47 @@ body {
 .live-dot.disconnected { background: var(--error); box-shadow: 0 0 6px var(--error); animation: none; }
 @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
 
+/* ── Push approvals banner ── */
+.approvals-banner {
+  flex-shrink: 0;
+  background: #2a2008;
+  border-bottom: 1px solid var(--border2);
+  padding: 10px 20px;
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+}
+.approval-card {
+  background: var(--card);
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 11px;
+  color: var(--muted2);
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.approval-card .a-branch { color: var(--warn); font-weight: 700; }
+.approval-card .a-hint   { color: var(--muted); }
+
+/* ── Worktree chip ── */
+.wt-chip {
+  font-size: 10px;
+  color: var(--muted2);
+  background: var(--card2);
+  border: 1px solid var(--border2);
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 170px;
+  display: inline-block;
+}
+
 /* ── Main layout ── */
 .main {
   display: flex;
@@ -442,12 +483,16 @@ body {
     <div class="stat-chip"><span class="n" id="stat-total">0</span> sessions</div>
     <div class="stat-chip" style="border-color:#201a40"><span class="n" id="stat-active" style="color:var(--accent)">0</span> active</div>
     <div class="stat-chip" style="border-color:#0d2a1e"><span class="n" id="stat-done" style="color:var(--success)">0</span> done</div>
+    <div class="stat-chip" style="border-color:#3a2410"><span class="n" id="stat-approvals" style="color:var(--warn)">0</span> push pending</div>
   </div>
   <div class="header-right">
     <div class="live-dot" id="live-dot"></div>
     <span id="last-updated">connecting...</span>
   </div>
 </div>
+
+<!-- Push approvals awaiting human sign-off -->
+<div class="approvals-banner" id="approvals-banner" style="display:none"></div>
 
 <!-- Main -->
 <div class="main">
@@ -490,6 +535,7 @@ function connect() {
       dot.className = 'live-dot';
       upd.textContent = 'updated ' + fmtTime(state.last_updated);
       renderHeader(state);
+      renderApprovalsBanner(state.push_approvals);
       renderSessionList(state.sessions);
       if (selectedSessionId) {
         const s = state.sessions.find(x => x.session_id === selectedSessionId);
@@ -510,6 +556,30 @@ function renderHeader(s) {
   document.getElementById('stat-total').textContent  = s.stats.total;
   document.getElementById('stat-active').textContent = s.stats.active;
   document.getElementById('stat-done').textContent   = s.stats.completed;
+  document.getElementById('stat-approvals').textContent = s.stats.pending_push_approvals || 0;
+}
+
+// ── Push approvals banner ─────────────────────────────────────────────────────
+// Surfaces anything waiting on a human to run agent_git_push_confirm/reject —
+// this is the one step the CLI tools never do automatically.
+
+function renderApprovalsBanner(approvals) {
+  const el = document.getElementById('approvals-banner');
+  const pending = (approvals || []).filter(a => a.status === 'pending');
+  if (pending.length === 0) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  el.style.display = 'flex';
+  el.innerHTML = pending.map(a => `
+<div class="approval-card">
+  <span>&#9888;</span>
+  <span class="a-branch">${esc(a.branch)}</span>
+  <span>&rarr; ${esc(a.remote)}</span>
+  <span class="a-hint">approval_id ${a.id} &middot; ${fmtTime(a.requested_at)}</span>
+  <span class="a-hint">awaiting agent_git_push_confirm / agent_git_push_reject</span>
+</div>`).join('');
 }
 
 // ── Session list ──────────────────────────────────────────────────────────────
@@ -534,6 +604,7 @@ function renderSessionList(sessions) {
     <div class="badge ${s.status}">${s.status.replace('_',' ')}</div>
   </div>
   <div class="si-ticket">${esc(s.ticket_id)} &middot; ${fmtDate(s.created_at)}</div>
+  ${s.worktree_path ? `<div class="wt-chip" title="${esc(s.worktree_path)}">&#9500; ${esc(worktreeLabel(s.worktree_path))}</div>` : `<div class="wt-chip" style="border-color:var(--error);color:var(--error)">no worktree — editing main tree</div>`}
   ${total > 0 ? `
   <div class="si-progress">
     <div class="progress-bar"><div class="progress-fill ${fillCls}" style="width:${pct}%"></div></div>
@@ -610,6 +681,9 @@ function detailShell(s, subFeatures, messages, reports) {
     ${total > 0 ? `<span style="color:var(--accent)">${done}/${total} done</span>` : ''}
     ${failed > 0 ? `<span style="color:var(--error)">${failed} failed</span>` : ''}
     ${active > 0 ? `<span style="color:var(--purple)">${active} in progress</span>` : ''}
+    ${s.worktree_path
+      ? `<span class="wt-chip" title="${esc(s.worktree_path)}">&#9500; ${esc(worktreeLabel(s.worktree_path))}</span>`
+      : `<span class="wt-chip" style="border-color:var(--error);color:var(--error)">no worktree — editing main tree</span>`}
   </div>
 </div>
 
@@ -713,6 +787,12 @@ function attachTabs() {
 }
 
 // ── Utils ─────────────────────────────────────────────────────────────────────
+
+function worktreeLabel(path) {
+  if (!path) return '';
+  const parts = String(path).replace(/\\/g,'/').split('/');
+  return parts[parts.length - 1] || path;
+}
 
 function esc(s) {
   if (!s) return '';

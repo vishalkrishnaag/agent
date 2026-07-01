@@ -16,6 +16,7 @@ from agent.communication.db import AgentError
 from agent.communication import db
 from agent.utilities import redmine as redmine_client
 from agent.utilities.codebase_scanner import check_stale, list_source_files
+from agent.utilities.project_docs import list_project_docs
 
 _MAX_FILES_PER_KEY = 50  # cap file lists to avoid token blowout
 
@@ -72,6 +73,10 @@ def cmd_get_decompose_context(session_id: str) -> dict:
         "scan_source_files": {
             key: list_source_files(key)[:_MAX_FILES_PER_KEY] for key in scan_needed
         },
+        # Paths/sizes only (see project_docs.list_project_docs) — existing README/docs/
+        # OpenAPI specs the host project already has, so decomposition can account for
+        # them without reading full content up front.
+        "existing_project_docs": list_project_docs(session_id=session_id),
         "prompt_suggestion": prompts[0]["prompt_text"] if prompts else None,
         "handoff_message_id": msg["id"],
     }

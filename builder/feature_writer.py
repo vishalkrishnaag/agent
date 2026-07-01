@@ -12,6 +12,7 @@ import contextlib
 from agent._bootstrap import PROJECT_ROOT as _root  # sets sys.path
 from agent.communication import db
 from agent.utilities.file_ops import feature_doc_path, ensure_dir, read_file, write_file
+from agent.utilities.workroot import resolve_root
 
 
 _SUB_FEATURE_HEADER = "## Sub-features\n"
@@ -27,7 +28,7 @@ def write_feature_doc(session_id: str, sub_feature_id: int,
     Creates the feature MD on first call. On subsequent calls (one per sub-feature),
     appends a new sub-feature section under ## Sub-features.
     """
-    path = feature_doc_path(feature_name)
+    path = feature_doc_path(feature_name, session_id=session_id)
     ensure_dir(path.parent)
 
     # Get sub-feature name from DB
@@ -52,7 +53,8 @@ def write_feature_doc(session_id: str, sub_feature_id: int,
             existing += f"\n{_SUB_FEATURE_HEADER}{section}"
         write_file(path, existing)
 
-    rel_path = str(path.relative_to(_root))
+    root = resolve_root(session_id=session_id)
+    rel_path = str(path.relative_to(root))
     db.update_sub_feature(sub_feature_id, md_path=rel_path)
     return rel_path
 

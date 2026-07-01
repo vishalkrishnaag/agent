@@ -26,6 +26,7 @@ TOOL_TTLS: dict[str, int] = {
     # Search & structure — more expensive, slightly longer
     "agent_search_code":            120,
     "agent_get_project_structure":  120,
+    "agent_get_project_docs":       120,
     # Git — state changes frequently, keep short
     "agent_get_git_context":        15,
     "agent_get_file_history":       30,
@@ -47,6 +48,23 @@ WRITE_TOOLS: frozenset[str] = frozenset({
     "agent_delete_file",
     "agent_format_file",
 })
+
+# Tools that mutate DB-backed data also read by a *cached* tool. Without this,
+# e.g. agent_set_project_config would be invisible to agent_get_project_config
+# for up to its 300s TTL — a stale-cache-hit, not a cache miss, which is worse:
+# it looks like the write silently didn't take effect.
+TOOL_INVALIDATES: dict[str, tuple[str, ...]] = {
+    "agent_set_project_config":    ("agent_get_project_config", "agent_list_project_config"),
+    "agent_save_prompt":           ("agent_get_prompts",),
+    "agent_score_prompt":          ("agent_get_prompts",),
+    "agent_save_analysis_cache":   ("agent_get_analysis_cache",),
+    "agent_init_session":          ("agent_get_sessions_summary",),
+    "agent_apply_direction":       ("agent_get_sessions_summary",),
+    "agent_complete_sub_feature":  ("agent_get_sessions_summary",),
+    "agent_complete_qa":           ("agent_get_sessions_summary",),
+    "agent_reset_session":         ("agent_get_sessions_summary",),
+    "agent_retry_sub_feature":     ("agent_get_sessions_summary",),
+}
 
 _MAX_ENTRIES = 128
 
@@ -122,6 +140,15 @@ class ToolCache:
             while len(self._store) > self._max:
                 self._store.popitem(last=False)
                 self._evictions += 1
+
+    def invalidate_tool(self, tool: str) -> int:
+        """Remove every cached entry for a given tool name, regardless of its args."""
+        with self._lock:
+            to_delete = [k for k, e in self._store.items() if e.tool == tool]
+            for k in to_delete:
+                del self._store[k]
+            self._invalidations += len(to_delete)
+        return len(to_delete)
 
     def invalidate_path(self, file_path: str) -> int:
         """
@@ -202,6 +229,7 @@ _cache = ToolCache()
 get              = _cache.get
 put              = _cache.put
 invalidate_path  = _cache.invalidate_path
+invalidate_tool  = _cache.invalidate_tool
 clear            = _cache.clear
 stats            = _cache.stats
 list_entries     = _cache.list_entries

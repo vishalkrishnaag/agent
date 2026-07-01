@@ -39,6 +39,7 @@ from agent.analyser.researcher import main as researcher
 from agent.analyser.manager import main as manager
 from agent.utilities import git_context as git_util
 from agent.utilities import code_search as search_util
+from agent.utilities import project_docs as project_docs_util
 from agent.utilities.codebase_scanner import start_watcher, build_reverse_index
 from agent.utilities import file_tools
 from agent.utilities import tool_cache
@@ -223,7 +224,11 @@ async def list_tools() -> list[types.Tool]:
 
         types.Tool(
             name="agent_write_swagger",
-            description="Append/update endpoint definitions in api/swagger/<feature>.yaml (OpenAPI 3.0).",
+            description=(
+                "Append/update endpoint definitions in api/swagger/<feature>.yaml (OpenAPI 3.0). "
+                "Optional documentation/testing aid, not a build requirement — only call this for "
+                "sub-features that add or change an HTTP endpoint, in projects that use OpenAPI docs."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -608,7 +613,8 @@ async def list_tools() -> list[types.Tool]:
             description=(
                 "Get current branch, recent commits (with changed files), staged/unstaged changes, "
                 "and files changed vs main. Call this before starting or resuming any feature "
-                "implementation to understand the current repo state."
+                "implementation to understand the current repo state. "
+                "Pass session_id to inspect that session's worktree instead of the main project root."
             ),
             inputSchema={
                 "type": "object",
@@ -617,6 +623,7 @@ async def list_tools() -> list[types.Tool]:
                                    "description": "Number of recent commits to return"},
                     "path_filter": {"type": "string",
                                    "description": "Restrict commits to those touching this path (e.g. 'internal/ondc')"},
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, inspect it there"},
                 },
                 "required": [],
             },
@@ -625,13 +632,15 @@ async def list_tools() -> list[types.Tool]:
             name="agent_get_file_history",
             description=(
                 "Get the commit history for a specific file. Useful before editing a file "
-                "to understand recent changes and who touched it."
+                "to understand recent changes and who touched it. "
+                "Pass session_id to look inside that session's worktree instead of the main project root."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "file_path": {"type": "string", "description": "Relative path from project root"},
                     "max_commits": {"type": "integer", "default": 10},
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, look there"},
                 },
                 "required": ["file_path"],
             },
@@ -644,7 +653,11 @@ async def list_tools() -> list[types.Tool]:
             description=(
                 "Search the project codebase for a regex pattern. Returns file, line number, "
                 "and matched text. Uses ripgrep if available, falls back to Python regex. "
-                "Use this to find symbol definitions, usages, imports, and patterns across all files."
+                "Use this to find symbol definitions, usages, imports, and patterns. "
+                "Set folder/extensions to scope the search to what's actually relevant to the current "
+                "sub-feature rather than sweeping the whole repo by default — narrower searches are "
+                "cheaper and return more useful results. "
+                "Pass session_id to search inside that session's worktree instead of the main project root."
             ),
             inputSchema={
                 "type": "object",
@@ -660,6 +673,7 @@ async def list_tools() -> list[types.Tool]:
                     "context_lines": {"type": "integer", "default": 0,
                                      "description": "Lines of context before/after each match"},
                     "case_sensitive": {"type": "boolean", "default": False},
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, search there"},
                 },
                 "required": ["pattern"],
             },
@@ -668,13 +682,33 @@ async def list_tools() -> list[types.Tool]:
             name="agent_get_project_structure",
             description=(
                 "Return a directory tree of the project (skips node_modules, .git, vendor, etc.). "
-                "Call this at the start of a session to orient Claude to the project layout."
+                "Call this at the start of a session to orient Claude to the project layout. "
+                "Pass session_id to view that session's worktree instead of the main project root."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "max_depth": {"type": "integer", "default": 4,
                                  "description": "How deep to recurse (1–6)"},
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, view it there"},
+                },
+                "required": [],
+            },
+        ),
+        types.Tool(
+            name="agent_get_project_docs",
+            description=(
+                "List documentation the host project already has (README, docs/**/*.md, "
+                "existing OpenAPI/Swagger specs) — path and size only, no content. "
+                "Swagger is documentation/testing tooling, not a build requirement: use this "
+                "to see what already exists before deciding whether a feature needs new docs, "
+                "not to force swagger generation. Call agent_read_file on a specific path only "
+                "if it turns out relevant — don't read everything this lists."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, look there"},
                 },
                 "required": [],
             },
@@ -696,8 +730,11 @@ async def list_tools() -> list[types.Tool]:
             name="agent_read_file",
             description=(
                 "Read a project file and return its content. "
-                "Use offset_line + limit_lines to read a specific range (1-based). "
-                "Binary files return a size note instead of content."
+                "Prefer offset_line + limit_lines to read only the range you actually need (1-based) "
+                "instead of the whole file — full reads of large files burn tokens. Files over 60KB "
+                "are truncated automatically (response includes total_lines/truncated so you can decide "
+                "whether to read more). Binary files return a size note instead of content. "
+                "Pass session_id to read from that session's worktree instead of the main project root."
             ),
             inputSchema={
                 "type": "object",
@@ -705,6 +742,7 @@ async def list_tools() -> list[types.Tool]:
                     "path": {"type": "string", "description": "Relative path from project root e.g. 'internal/ondc/callbacks/on_cancel.go'"},
                     "offset_line": {"type": "integer", "default": 0, "description": "Start at this line (1-based, 0 = beginning)"},
                     "limit_lines": {"type": "integer", "default": 0, "description": "Return at most N lines (0 = all)"},
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, resolve the path there"},
                 },
                 "required": ["path"],
             },
@@ -713,13 +751,16 @@ async def list_tools() -> list[types.Tool]:
             name="agent_write_file",
             description=(
                 "Write content to a project file (creates parent directories if needed). "
-                "For targeted edits use agent_patch_file instead — this overwrites the whole file."
+                "For targeted edits use agent_patch_file instead — this overwrites the whole file. "
+                "Pass session_id to write into that session's worktree instead of the main project root — "
+                "always do this once a worktree has been created for the session, so features stay isolated."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
                     "content": {"type": "string"},
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, write there"},
                 },
                 "required": ["path", "content"],
             },
@@ -729,7 +770,8 @@ async def list_tools() -> list[types.Tool]:
             description=(
                 "Replace the first (and only) occurrence of old_string with new_string in a file. "
                 "Safer than agent_write_file for targeted edits. "
-                "Raises STRING_NOT_FOUND if old_string is absent, AMBIGUOUS_MATCH if it appears more than once."
+                "Raises STRING_NOT_FOUND if old_string is absent, AMBIGUOUS_MATCH if it appears more than once. "
+                "Pass session_id to patch inside that session's worktree instead of the main project root."
             ),
             inputSchema={
                 "type": "object",
@@ -737,19 +779,24 @@ async def list_tools() -> list[types.Tool]:
                     "path": {"type": "string"},
                     "old_string": {"type": "string", "description": "Exact text to find (must be unique in file)"},
                     "new_string": {"type": "string", "description": "Replacement text"},
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, patch there"},
                 },
                 "required": ["path", "old_string", "new_string"],
             },
         ),
         types.Tool(
             name="agent_list_files",
-            description="List files inside a project folder matching a glob pattern.",
+            description=(
+                "List files inside a project folder matching a glob pattern. "
+                "Pass session_id to list inside that session's worktree instead of the main project root."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "folder": {"type": "string", "default": "", "description": "Sub-folder to list (empty = project root)"},
                     "pattern": {"type": "string", "default": "**/*", "description": "Glob pattern e.g. '**/*.go', '*.yaml'"},
                     "max_results": {"type": "integer", "default": 200},
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, list there"},
                 },
                 "required": [],
             },
@@ -759,12 +806,14 @@ async def list_tools() -> list[types.Tool]:
             description=(
                 "Return the current git diff (staged + unstaged). "
                 "Pass path to scope to a single file. "
-                "Use before agent_complete_sub_feature to confirm what changed."
+                "Use before agent_complete_sub_feature to confirm what changed. "
+                "Pass session_id to diff that session's worktree instead of the main project root."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "Relative file path to scope the diff (optional)"},
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, diff there"},
                 },
                 "required": [],
             },
@@ -774,23 +823,29 @@ async def list_tools() -> list[types.Tool]:
             description=(
                 "Run the appropriate code formatter on a project file "
                 "(gofmt for .go, prettier for .ts/.js, ruff for .py). "
-                "Returns formatted=false with a note if no formatter is available."
+                "Returns formatted=false with a note if no formatter is available. "
+                "Pass session_id to format the file inside that session's worktree."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, format there"},
                 },
                 "required": ["path"],
             },
         ),
         types.Tool(
             name="agent_delete_file",
-            description="Delete a project file. Only works on files, not directories.",
+            description=(
+                "Delete a project file. Only works on files, not directories. "
+                "Pass session_id to delete inside that session's worktree instead of the main project root."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
+                    "session_id": {"type": "string", "description": "If set and the session has a worktree, delete there"},
                 },
                 "required": ["path"],
             },
@@ -1054,6 +1109,14 @@ async def call_tool(name: str, arguments: dict) -> list[types.TextContent]:
                 if n:
                     _log.debug("tool_cache: invalidated %d entries for '%s'", n, path)
 
+        # ── Auto-invalidate dependent cached reads on DB-mutating tools ───────
+        # e.g. agent_set_project_config must not leave agent_get_project_config
+        # serving a stale value for its TTL — see tool_cache.TOOL_INVALIDATES.
+        for target in tool_cache.TOOL_INVALIDATES.get(name, ()):
+            n = tool_cache.invalidate_tool(target)
+            if n:
+                _log.debug("tool_cache: invalidated %d entries for '%s' (triggered by '%s')", n, target, name)
+
         # ── Cache store ───────────────────────────────────────────────────────
         tool_cache.put(name, arguments, result)
 
@@ -1280,12 +1343,14 @@ def _dispatch(name: str, arguments: dict) -> list[types.TextContent]:
         return _ok(git_util.get_git_context(
             max_commits=arguments.get("max_commits", 15),
             path_filter=arguments.get("path_filter"),
+            session_id=arguments.get("session_id"),
         ))
 
     if name == "agent_get_file_history":
         return _ok(git_util.get_file_history(
             arguments["file_path"],
             max_commits=arguments.get("max_commits", 10),
+            session_id=arguments.get("session_id"),
         ))
 
     # ── Code search ───────────────────────────────────────────────────────────
@@ -1298,12 +1363,17 @@ def _dispatch(name: str, arguments: dict) -> list[types.TextContent]:
             max_results=arguments.get("max_results", 100),
             context_lines=arguments.get("context_lines", 0),
             case_sensitive=arguments.get("case_sensitive", False),
+            session_id=arguments.get("session_id"),
         ))
 
     if name == "agent_get_project_structure":
         return _ok(search_util.get_project_structure(
             max_depth=arguments.get("max_depth", 4),
+            session_id=arguments.get("session_id"),
         ))
+
+    if name == "agent_get_project_docs":
+        return _ok(project_docs_util.list_project_docs(session_id=arguments.get("session_id")))
 
     if name == "agent_rebuild_watcher_index":
         count = build_reverse_index()
@@ -1316,16 +1386,21 @@ def _dispatch(name: str, arguments: dict) -> list[types.TextContent]:
             arguments["path"],
             offset_line=arguments.get("offset_line", 0),
             limit_lines=arguments.get("limit_lines", 0),
+            session_id=arguments.get("session_id"),
         ))
 
     if name == "agent_write_file":
-        return _ok(file_tools.write_file(arguments["path"], arguments["content"]))
+        return _ok(file_tools.write_file(
+            arguments["path"], arguments["content"],
+            session_id=arguments.get("session_id"),
+        ))
 
     if name == "agent_patch_file":
         return _ok(file_tools.patch_file(
             arguments["path"],
             arguments["old_string"],
             arguments["new_string"],
+            session_id=arguments.get("session_id"),
         ))
 
     if name == "agent_list_files":
@@ -1333,16 +1408,20 @@ def _dispatch(name: str, arguments: dict) -> list[types.TextContent]:
             folder=arguments.get("folder", ""),
             pattern=arguments.get("pattern", "**/*"),
             max_results=arguments.get("max_results", 200),
+            session_id=arguments.get("session_id"),
         ))
 
     if name == "agent_get_diff":
-        return _ok(file_tools.get_diff(rel_path=arguments.get("path")))
+        return _ok(file_tools.get_diff(
+            rel_path=arguments.get("path"),
+            session_id=arguments.get("session_id"),
+        ))
 
     if name == "agent_format_file":
-        return _ok(file_tools.format_file(arguments["path"]))
+        return _ok(file_tools.format_file(arguments["path"], session_id=arguments.get("session_id")))
 
     if name == "agent_delete_file":
-        return _ok(file_tools.delete_file(arguments["path"]))
+        return _ok(file_tools.delete_file(arguments["path"], session_id=arguments.get("session_id")))
 
     # ── Dashboard / session visibility ────────────────────────────────────────
 

@@ -10,6 +10,7 @@ from agent._bootstrap import PROJECT_ROOT as _root  # sets sys.path
 import yaml
 from agent.communication import db
 from agent.utilities.file_ops import swagger_path, ensure_dir
+from agent.utilities.workroot import resolve_root
 
 _OPENAPI_SKELETON = {
     "openapi": "3.0.3",
@@ -22,8 +23,8 @@ _OPENAPI_SKELETON = {
 }
 
 
-def load_or_create(feature_name: str) -> dict:
-    path = swagger_path(feature_name)
+def load_or_create(feature_name: str, session_id: str | None = None) -> dict:
+    path = swagger_path(feature_name, session_id=session_id)
     if path.exists():
         with open(path) as f:
             doc = yaml.safe_load(f) or {}
@@ -53,7 +54,7 @@ def append_endpoints(session_id: str, sub_feature_id: int, endpoints: list, feat
       }
     ]
     """
-    doc, path = load_or_create(feature_name)
+    doc, path = load_or_create(feature_name, session_id=session_id)
 
     for ep in endpoints:
         route = ep["path"]
@@ -79,9 +80,11 @@ def append_endpoints(session_id: str, sub_feature_id: int, endpoints: list, feat
         yaml.dump(doc, f, sort_keys=False, allow_unicode=True)
 
     # Update builder_data with swagger path
-    db.update_sub_feature(sub_feature_id, swagger_path=str(path.relative_to(_root)))
+    root = resolve_root(session_id=session_id)
+    rel = str(path.relative_to(root))
+    db.update_sub_feature(sub_feature_id, swagger_path=rel)
 
-    return str(path.relative_to(_root))
+    return rel
 
 
 def main():

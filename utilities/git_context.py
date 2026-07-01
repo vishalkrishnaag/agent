@@ -10,11 +10,14 @@ from pathlib import Path
 
 from agent._bootstrap import PROJECT_ROOT as _root  # sets sys.path
 from agent.communication.db import AgentError
+from agent.utilities.workroot import resolve_root
 
 
-def get_git_context(max_commits: int = 15, path_filter: str = None) -> dict:
+def get_git_context(max_commits: int = 15, path_filter: str = None,
+                     session_id: str | None = None) -> dict:
     """
-    Return branch, recent commits with changed files, and current working-tree status.
+    Return branch, recent commits with changed files, and current working-tree status
+    for the session's worktree if it has one, otherwise the main project root.
     path_filter: if set, only commits touching this path prefix are included.
     """
     try:
@@ -22,8 +25,9 @@ def get_git_context(max_commits: int = 15, path_filter: str = None) -> dict:
     except ImportError:
         raise AgentError("gitpython not installed. Run: pip install gitpython", "DEPENDENCY_MISSING")
 
+    root = resolve_root(session_id=session_id)
     try:
-        repo = Repo(_root)
+        repo = Repo(root)
     except Exception:
         raise AgentError("Not a git repository or git is unavailable", "NOT_GIT_REPO")
 
@@ -79,15 +83,17 @@ def get_git_context(max_commits: int = 15, path_filter: str = None) -> dict:
     }
 
 
-def get_file_history(file_path: str, max_commits: int = 10) -> dict:
+def get_file_history(file_path: str, max_commits: int = 10,
+                      session_id: str | None = None) -> dict:
     """Return commit history for a specific file — useful before editing it."""
     try:
         from git import Repo
     except ImportError:
         raise AgentError("gitpython not installed", "DEPENDENCY_MISSING")
 
+    root = resolve_root(session_id=session_id)
     try:
-        repo = Repo(_root)
+        repo = Repo(root)
     except Exception:
         raise AgentError("Not a git repository", "NOT_GIT_REPO")
 

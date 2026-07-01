@@ -47,17 +47,21 @@ def _build_state() -> dict:
     sessions = db.get_sessions_summary()
     cache = db.get_cache_summary()
     config = db.list_project_config()
+    push_approvals = db.list_push_approvals()
+    pending_approvals = [a for a in push_approvals if a["status"] == "pending"]
     return {
         "project_root": config.get("project_root", str(_root)),
         "project_name": Path(config.get("project_root", str(_root))).name,
         "sessions": sessions,
         "cache": cache,
         "config": config,
+        "push_approvals": push_approvals,
         "stats": {
             "total": len(sessions),
             "active": sum(1 for s in sessions if s["status"] not in ("completed",)),
             "completed": sum(1 for s in sessions if s["status"] == "completed"),
             "failed": sum(1 for s in sessions if "failed" in s.get("status", "")),
+            "pending_push_approvals": len(pending_approvals),
         },
         "last_updated": datetime.utcnow().isoformat() + "Z",
     }

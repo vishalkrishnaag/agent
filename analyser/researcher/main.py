@@ -12,6 +12,7 @@ import argparse
 import csv
 import json
 import sys
+from pathlib import Path
 from urllib.parse import urlparse
 
 from agent._bootstrap import PROJECT_ROOT as _root  # sets sys.path
