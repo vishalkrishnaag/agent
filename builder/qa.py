@@ -13,7 +13,6 @@ from pathlib import Path
 
 from agent._bootstrap import PROJECT_ROOT  # sets sys.path
 from agent.communication.db import get_project_config
-from agent.utilities.workroot import resolve_root
 
 
 def _run_command(raw_cmd: str, cwd: Path, timeout: int = 300) -> dict:
@@ -40,13 +39,12 @@ def _run_command(raw_cmd: str, cwd: Path, timeout: int = 300) -> dict:
                 "stderr": str(e), "command": raw_cmd}
 
 
-def run_qa(session_id: str, sub_feature_id: int) -> dict:
+def run_qa(sub_feature_id: int) -> dict:
     """
-    Run vet → lint → test in order, inside the session's worktree if it has one
-    (falls back to the main project root otherwise).
+    Run vet → lint → test in order against the project root.
     All commands read from project_config so they work for any project type.
     """
-    root = resolve_root(session_id=session_id)
+    root = PROJECT_ROOT
     vet_cmd  = get_project_config("qa_vet_command",  "make vet")
     lint_cmd = get_project_config("qa_lint_command", "make lint")
     test_cmd = get_project_config("qa_test_command", "make test")
@@ -70,10 +68,9 @@ def run_qa(session_id: str, sub_feature_id: int) -> dict:
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--session-id", required=True)
     p.add_argument("--sub-feature-id", required=True, type=int)
     args = p.parse_args()
-    print(json.dumps(run_qa(args.session_id, args.sub_feature_id)))
+    print(json.dumps(run_qa(args.sub_feature_id)))
 
 
 if __name__ == "__main__":

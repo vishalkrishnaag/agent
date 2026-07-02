@@ -39,7 +39,8 @@ def cmd_register_doubt(session_id: str, question: str, context: str = "") -> dic
         "question": question,
         "instruction": (
             "Read the question above. Reason about codebase constraints, CLAUDE.md rules, "
-            "and existing patterns. Then call agent_write_decision with your decision."
+            "and existing patterns. Then run agent.analyser.manager.main --write-decision "
+            "with your decision."
         ),
     }
 

@@ -186,7 +186,8 @@ def cmd_next_sub_feature(session_id: str) -> dict:
                 "next_sub_feature": None,
                 "reason": "sub_features_failed",
                 "message": "Some sub-features failed QA and have no pending alternatives. "
-                           "Call agent_retry_sub_feature to reset and retry, or agent_write_review to close.",
+                           "Run agent.communication.db --retry-sub-feature to reset and retry, "
+                           "or agent.analyser.decomposer.main --write-review to close.",
                 "failed_ids": [f["id"] for f in failed],
             }
         return {

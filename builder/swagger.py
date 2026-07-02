@@ -6,11 +6,10 @@ import json
 import sys
 from pathlib import Path
 
-from agent._bootstrap import PROJECT_ROOT as _root  # sets sys.path
+from agent._bootstrap import PROJECT_ROOT  # sets sys.path
 import yaml
 from agent.communication import db
 from agent.utilities.file_ops import swagger_path, ensure_dir
-from agent.utilities.workroot import resolve_root
 
 _OPENAPI_SKELETON = {
     "openapi": "3.0.3",
@@ -23,8 +22,8 @@ _OPENAPI_SKELETON = {
 }
 
 
-def load_or_create(feature_name: str, session_id: str | None = None) -> dict:
-    path = swagger_path(feature_name, session_id=session_id)
+def load_or_create(feature_name: str) -> dict:
+    path = swagger_path(feature_name)
     if path.exists():
         with open(path) as f:
             doc = yaml.safe_load(f) or {}
@@ -39,7 +38,7 @@ def load_or_create(feature_name: str, session_id: str | None = None) -> dict:
     return doc, path
 
 
-def append_endpoints(session_id: str, sub_feature_id: int, endpoints: list, feature_name: str):
+def append_endpoints(sub_feature_id: int, endpoints: list, feature_name: str):
     """
     endpoints is a list of dicts:
     [
@@ -54,7 +53,7 @@ def append_endpoints(session_id: str, sub_feature_id: int, endpoints: list, feat
       }
     ]
     """
-    doc, path = load_or_create(feature_name, session_id=session_id)
+    doc, path = load_or_create(feature_name)
 
     for ep in endpoints:
         route = ep["path"]
@@ -80,8 +79,7 @@ def append_endpoints(session_id: str, sub_feature_id: int, endpoints: list, feat
         yaml.dump(doc, f, sort_keys=False, allow_unicode=True)
 
     # Update builder_data with swagger path
-    root = resolve_root(session_id=session_id)
-    rel = str(path.relative_to(root))
+    rel = str(path.relative_to(PROJECT_ROOT))
     db.update_sub_feature(sub_feature_id, swagger_path=rel)
 
     return rel
@@ -89,14 +87,13 @@ def append_endpoints(session_id: str, sub_feature_id: int, endpoints: list, feat
 
 def main():
     p = argparse.ArgumentParser(description="Swagger YAML builder")
-    p.add_argument("--session-id", required=True)
     p.add_argument("--sub-feature-id", required=True, type=int)
     p.add_argument("--feature-name", required=True)
     p.add_argument("--endpoints", required=True, help="JSON array of endpoint definitions")
     args = p.parse_args()
 
     endpoints = json.loads(args.endpoints)
-    rel_path = append_endpoints(args.session_id, args.sub_feature_id, endpoints, args.feature_name)
+    rel_path = append_endpoints(args.sub_feature_id, endpoints, args.feature_name)
     print(json.dumps({"swagger_path": rel_path, "endpoints_added": len(endpoints)}))
 
 

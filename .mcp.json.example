@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "gini-agent": {
-      "command": "<path-to-python-venv>/Scripts/python.exe",
-      "args": ["-m", "agent", "mcp"],
-      "cwd": "<path-to-project-root>"
-    }
-  }
-}

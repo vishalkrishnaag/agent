@@ -896,9 +896,17 @@ def main():
     g.add_argument("--save-analysis-cache", action="store_true")
     g.add_argument("--get-analysis-cache", action="store_true")
     g.add_argument("--reset-session", action="store_true")
+    g.add_argument("--list-project-config", action="store_true")
+    g.add_argument("--get-project-config", action="store_true")
+    g.add_argument("--set-project-config", action="store_true")
+    g.add_argument("--get-session-full", action="store_true")
+    g.add_argument("--retry-sub-feature", action="store_true")
 
     p.add_argument("--category", type=str)
     p.add_argument("--key", type=str)
+    p.add_argument("--value", type=str)
+    p.add_argument("--default", type=str, default="")
+    p.add_argument("--sub-feature-id", type=int)
     p.add_argument("--text", type=str)
     p.add_argument("--variables", type=str, default="[]")
     p.add_argument("--created-by", type=str, default="claude")
@@ -958,6 +966,39 @@ def main():
             _err("--session-id required", "MISSING_ARG")
         soft_delete_session(args.session_id)
         _out({"reset": True, "session_id": args.session_id})
+        return
+
+    if args.list_project_config:
+        _out(list_project_config())
+        return
+
+    if args.get_project_config:
+        if not args.key:
+            _err("--key required", "MISSING_ARG")
+        _out({"key": args.key, "value": get_project_config(args.key, args.default)})
+        return
+
+    if args.set_project_config:
+        if not (args.key and args.value is not None):
+            _err("--key and --value required", "MISSING_ARG")
+        set_project_config(args.key, args.value)
+        _out({"set": True, "key": args.key, "value": args.value})
+        return
+
+    if args.get_session_full:
+        if not args.session_id:
+            _err("--session-id required", "MISSING_ARG")
+        result = get_session_full(args.session_id)
+        if not result:
+            _err(f"Session {args.session_id} not found", "SESSION_NOT_FOUND")
+        _out(result)
+        return
+
+    if args.retry_sub_feature:
+        if not args.sub_feature_id:
+            _err("--sub-feature-id required", "MISSING_ARG")
+        reset_sub_feature(args.sub_feature_id)
+        _out({"reset": True, "sub_feature_id": args.sub_feature_id, "status": "pending"})
         return
 
 

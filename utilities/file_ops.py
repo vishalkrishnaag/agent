@@ -6,7 +6,6 @@ from pathlib import Path
 
 from agent._bootstrap import PROJECT_ROOT  # sets sys.path
 from agent.communication.db import get_project_config
-from agent.utilities.workroot import resolve_root
 
 
 def ensure_dir(path: Path | str) -> Path:
@@ -33,24 +32,20 @@ def file_mtime(path: Path | str) -> float:
         return 0.0
 
 
-def project_path(*parts: str, session_id: str | None = None) -> Path:
-    """
-    Absolute path under the project root — the session's worktree if it has
-    one, otherwise the main project root.
-    """
-    root = resolve_root(session_id=session_id) if session_id else PROJECT_ROOT
-    return root.joinpath(*parts)
+def project_path(*parts: str) -> Path:
+    """Absolute path under the project root."""
+    return PROJECT_ROOT.joinpath(*parts)
 
 
-def swagger_path(feature_name: str, session_id: str | None = None) -> Path:
+def swagger_path(feature_name: str) -> Path:
     """api/swagger dir comes from project_config, defaults to 'api/swagger'."""
     swagger_dir = get_project_config("swagger_output_dir", "api/swagger")
     name = feature_name.lower().replace(" ", "-")
-    return project_path(swagger_dir, f"{name}.yaml", session_id=session_id)
+    return project_path(swagger_dir, f"{name}.yaml")
 
 
-def feature_doc_path(feature_name: str, session_id: str | None = None) -> Path:
+def feature_doc_path(feature_name: str) -> Path:
     """Docs dir comes from project_config, defaults to 'docs/features'."""
     docs_dir = get_project_config("docs_output_dir", "docs/features")
     name = feature_name.lower().replace(" ", "-")
-    return project_path(docs_dir, f"{name}.md", session_id=session_id)
+    return project_path(docs_dir, f"{name}.md")

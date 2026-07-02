@@ -116,7 +116,7 @@ def cmd_load(session_id: str | None, source: str, mode: str) -> dict:
         "instruction": (
             f"Analyse the data above and produce a "
             f"{'detailed report' if mode == 'report' else 'concise summary'}. "
-            "Then call agent_write_research_result with your output."
+            "Then run agent.analyser.researcher.main --write-result with your output."
         ),
     }
 
