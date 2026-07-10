@@ -1,25 +1,22 @@
 #!/usr/bin/env python3
 """
-Git Agent — commit + push-approval helpers, run against the project root directly
-(no worktrees, no session_id path indirection).
+Git Agent — commit + push-approval helpers, run against the project root directly.
 
 Design rules:
 - NEVER push to protected branches (master, main, staging, stage, prod, etc.)
 - Commit format: #{ticket_id} - {short description} [{commit_type}]
   For sub-tasks, always use the PARENT FEATURE ticket_id, not the sub-task id.
-- Push requires human approval stored in push_approvals DB table.
+- Push requires human approval stored in the push_approvals table.
 - No Co-authored-by trailers in commit messages.
 - Protected branch list is configurable via project_config.
 """
 
 import argparse
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 from agent._bootstrap import TARGET_PROJECT_ROOT as _troot
-from agent.communication.db import AgentError, get_project_config
+from agent.state import AgentError, get_project_config
 
 # ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -44,6 +41,7 @@ def _protected() -> set[str]:
 
 
 def _run(args: list[str], cwd: Path, timeout: int = 30) -> tuple[int, str, str]:
+    import subprocess
     try:
         r = subprocess.run(["git"] + args, cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
         # rstrip only — `git status --porcelain` and `git diff --stat` use a
@@ -108,10 +106,7 @@ def git_pull(remote: str = "origin") -> dict:
 
 
 def git_log_for_ticket(ticket_id: str) -> dict:
-    """
-    Return all commits whose message begins with #{ticket_id}.
-    Useful for feature tracing and cherry-pick lists.
-    """
+    """Return all commits whose message begins with #{ticket_id}."""
     cwd = _troot
     prefix = f"#{ticket_id}" if not ticket_id.startswith("#") else ticket_id
     _, out, _ = _run(["log", "--oneline", "--all", f"--grep={prefix}"], cwd)
@@ -130,12 +125,7 @@ def git_log_for_ticket(ticket_id: str) -> dict:
 
 # ── Write operations ───────────────────────────────────────────────────────────
 
-def git_commit(
-    ticket_id: str,
-    description: str,
-    commit_type: str,
-    files: list[str] | None = None,
-) -> dict:
+def git_commit(ticket_id: str, description: str, commit_type: str, files: list[str] | None = None) -> dict:
     """
     Stage files and commit with standard format:
       #{ticket_id} - {description} [{commit_type}]
@@ -153,8 +143,8 @@ def git_commit(
     cwd = _troot
 
     if files:
-        for f in files:
-            _ok(["add", f], cwd)
+        # "--" stops git from interpreting a path that starts with "-" as a flag.
+        _ok(["add", "--"] + files, cwd)
     else:
         _ok(["add", "-u"], cwd)
 
@@ -178,11 +168,7 @@ def git_commit(
 
 # ── Push approval flow ─────────────────────────────────────────────────────────
 
-def request_push(
-    session_id: str,
-    review_summary: str,
-    remote: str = "origin",
-) -> dict:
+def request_push(session_id: str, review_summary: str, remote: str = "origin") -> dict:
     """
     Validate and register a push request for MANUAL human approval.
     Requires review_summary — caller must review the diff before requesting push.
@@ -190,7 +176,7 @@ def request_push(
 
     Blocked if: branch is protected, or there are no unpushed commits.
     """
-    from agent.communication import db
+    from agent import state
 
     cwd = _troot
     branch = _current_branch(cwd)
@@ -205,14 +191,12 @@ def request_push(
     if not review_summary or len(review_summary.strip()) < 20:
         raise AgentError(
             "review_summary is required and must be at least 20 characters. "
-            "Run agent.analyser.decomposer.main --review and summarise findings before requesting push.",
+            "Review the implementation against acceptance criteria before requesting push.",
             "REVIEW_REQUIRED",
         )
 
-    # Count unpushed commits
     rc, ahead_out, _ = _run(["rev-list", "--count", f"origin/{branch}..HEAD"], cwd)
     if rc != 0:
-        # origin branch may not exist yet — count all local commits
         rc2, count_out, _ = _run(["rev-list", "--count", "HEAD"], cwd)
         ahead = int(count_out) if rc2 == 0 and count_out.isdigit() else 0
     else:
@@ -221,18 +205,15 @@ def request_push(
     if ahead == 0:
         raise AgentError("No unpushed commits on this branch.", "NOTHING_TO_PUSH")
 
-    # Collect commit list that would be pushed
     _, log_out, _ = _run(["log", "--oneline", f"origin/{branch}..HEAD"], cwd)
     if not log_out:
         _, log_out, _ = _run(["log", "--oneline", "-20"], cwd)
     commits_to_push = [l for l in log_out.splitlines() if l]
 
-    # Collect diff stat for the approval record
     _, diff_stat, _ = _run(["diff", f"origin/{branch}..HEAD", "--stat"], cwd)
-
     _, commit_hash, _ = _run(["rev-parse", "HEAD"], cwd)
 
-    approval_id = db.create_push_approval(
+    approval_id = state.create_push_approval(
         session_id=session_id,
         branch=branch,
         remote=remote,
@@ -253,17 +234,17 @@ def request_push(
         "diff_stat": diff_stat,
         "instruction": (
             f"Push to '{remote}/{branch}' is PENDING HUMAN APPROVAL (approval_id={approval_id}). "
-            "The user must review and ask for 'agent.utilities.git_agent --push-confirm "
-            f"{approval_id}' to proceed, or '--push-reject {approval_id}' to cancel."
+            f"The user must review and ask for 'agent.git_agent --push-confirm {approval_id}' "
+            f"to proceed, or '--push-reject {approval_id}' to cancel."
         ),
     }
 
 
 def confirm_push(approval_id: int, reviewer_notes: str = "") -> dict:
     """Execute a push after human approval. Performs a final protected-branch check."""
-    from agent.communication import db
+    from agent import state
 
-    approval = db.get_push_approval(approval_id)
+    approval = state.get_push_approval(approval_id)
     if not approval:
         raise AgentError(f"Push approval {approval_id} not found.", "NOT_FOUND")
     if approval["status"] != "pending":
@@ -275,11 +256,11 @@ def confirm_push(approval_id: int, reviewer_notes: str = "") -> dict:
     cwd = _troot
     branch = approval["branch"]
     if branch in _protected():
-        db.update_push_approval(approval_id, "rejected", "Protected branch — blocked at confirm time.")
+        state.update_push_approval(approval_id, "rejected", "Protected branch — blocked at confirm time.")
         raise AgentError(f"Branch '{branch}' is protected. Push rejected.", "PROTECTED_BRANCH")
 
     out = _ok(["push", approval["remote"], branch, "--set-upstream"], cwd, timeout=120)
-    db.update_push_approval(approval_id, "pushed", reviewer_notes)
+    state.update_push_approval(approval_id, "pushed", reviewer_notes)
 
     return {
         "pushed": True,
@@ -292,17 +273,14 @@ def confirm_push(approval_id: int, reviewer_notes: str = "") -> dict:
 
 def reject_push(approval_id: int, reason: str = "") -> dict:
     """Reject a pending push approval."""
-    from agent.communication import db
+    from agent import state
 
-    approval = db.get_push_approval(approval_id)
+    approval = state.get_push_approval(approval_id)
     if not approval:
         raise AgentError(f"Push approval {approval_id} not found.", "NOT_FOUND")
     if approval["status"] != "pending":
-        raise AgentError(
-            f"Approval {approval_id} is already '{approval['status']}'.",
-            "ALREADY_PROCESSED",
-        )
-    db.update_push_approval(approval_id, "rejected", reason)
+        raise AgentError(f"Approval {approval_id} is already '{approval['status']}'.", "ALREADY_PROCESSED")
+    state.update_push_approval(approval_id, "rejected", reason)
     return {"rejected": True, "approval_id": approval_id, "reason": reason}
 
 
@@ -352,14 +330,13 @@ def main():
         elif args.push_reject is not None:
             result = reject_push(args.push_reject, reason=args.reason)
         elif args.list_push_approvals:
-            from agent.communication import db
-            result = {"approvals": db.list_push_approvals(
-                session_id=args.session_id, status=None,
-            )}
+            from agent import state
+            result = {"approvals": state.list_push_approvals(session_id=args.session_id, status=None)}
 
         print(json.dumps(result, default=str))
     except AgentError as exc:
         print(json.dumps({"error": str(exc), "code": exc.code}))
+        import sys
         sys.exit(1)
 
 

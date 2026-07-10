@@ -1,26 +1,19 @@
 #!/usr/bin/env python3
 """
-Analyser — Researcher module.
-Loads external data (Excel, CSV, web URL, plain text) for Claude to analyse.
+Researcher — loads external data (Excel, CSV, web URL, plain text) for Claude to analyse.
 Modes: report (structured analysis) | summarize (concise summary).
-
-Library functions return dicts and raise AgentError on failure.
-CLI main() wraps them with print/exit.
+Claude presents the result directly to the user; nothing is persisted here by default.
 """
 
 import argparse
 import csv
 import json
-import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
 from agent._bootstrap import PROJECT_ROOT as _root  # sets sys.path
-from agent.communication.db import AgentError
-from agent.communication import db
+from agent.state import AgentError
 
-
-# ── Source readers ─────────────────────────────────────────────────────────────
 
 def _read_excel(path: Path) -> dict:
     try:
@@ -56,16 +49,14 @@ def _read_text(path: Path) -> dict:
 
 
 def _fetch_url(url: str) -> dict:
+    import httpx
     try:
-        import requests
         from bs4 import BeautifulSoup
     except ImportError:
-        raise AgentError(
-            "requests and beautifulsoup4 required. Run: pip install requests beautifulsoup4",
-            "DEPENDENCY_MISSING",
-        )
+        raise AgentError("beautifulsoup4 not installed. Run: pip install beautifulsoup4", "DEPENDENCY_MISSING")
 
-    resp = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
+    with httpx.Client(timeout=20, headers={"User-Agent": "Mozilla/5.0"}, follow_redirects=True) as client:
+        resp = client.get(url)
     resp.raise_for_status()
     content_type = resp.headers.get("Content-Type", "")
 
@@ -100,73 +91,34 @@ def load_source(source: str) -> dict:
         return _read_text(path)
 
 
-# ── Commands ───────────────────────────────────────────────────────────────────
-
-def cmd_load(session_id: str | None, source: str, mode: str) -> dict:
-    """Load source data and return it for Claude to analyse."""
+def cmd_load(source: str, mode: str) -> dict:
     data = load_source(source)
-    prompts = db.get_prompts(mode)
-
     return {
         "mode": mode,
-        "session_id": session_id,
         "source": source,
         "data": data,
-        "prompt_suggestion": prompts[0]["prompt_text"] if prompts else None,
         "instruction": (
             f"Analyse the data above and produce a "
             f"{'detailed report' if mode == 'report' else 'concise summary'}. "
-            "Then run agent.analyser.researcher.main --write-result with your output."
+            "Present it directly to the user."
         ),
-    }
-
-
-def cmd_write_result(session_id: str | None, mode: str, content: str, source: str = "") -> dict:
-    """Persist the Claude-generated report/summary to analyser_data."""
-    if session_id:
-        db.insert_analyser_data(
-            session_id=session_id,
-            module="researcher",
-            phase=mode,
-            input_context=json.dumps({"source": source}),
-            output=content,
-            report_to_user=content,
-        )
-
-    return {
-        "saved": True,
-        "mode": mode,
-        "session_id": session_id,
-        "content_length": len(content),
     }
 
 
 # ── CLI ────────────────────────────────────────────────────────────────────────
 
 def main():
-    p = argparse.ArgumentParser(description="Analyser researcher CLI")
-    g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--load", action="store_true")
-    g.add_argument("--write-result", action="store_true")
-
+    p = argparse.ArgumentParser(description="Researcher CLI — load external data for analysis")
     p.add_argument("--mode", choices=["report", "summarize"], required=True)
-    p.add_argument("--source", type=str)
-    p.add_argument("--session-id", type=str)
-    p.add_argument("--content", type=str)
+    p.add_argument("--source", type=str, required=True)
     args = p.parse_args()
 
     try:
-        if args.load:
-            if not args.source:
-                raise AgentError("--source required", "MISSING_ARG")
-            result = cmd_load(args.session_id, args.source, args.mode)
-        else:
-            if not args.content:
-                raise AgentError("--content required", "MISSING_ARG")
-            result = cmd_write_result(args.session_id, args.mode, args.content, args.source or "")
+        result = cmd_load(args.source, args.mode)
         print(json.dumps(result, default=str))
     except AgentError as exc:
         print(json.dumps({"error": str(exc), "code": exc.code}))
+        import sys
         sys.exit(1)
 
 

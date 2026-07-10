@@ -8,11 +8,10 @@ import argparse
 import json
 import shlex
 import subprocess
-import sys
 from pathlib import Path
 
-from agent._bootstrap import PROJECT_ROOT  # sets sys.path
-from agent.communication.db import get_project_config
+from agent._bootstrap import TARGET_PROJECT_ROOT  # sets sys.path
+from agent.state import get_project_config
 
 
 def _run_command(raw_cmd: str, cwd: Path, timeout: int = 300) -> dict:
@@ -39,20 +38,18 @@ def _run_command(raw_cmd: str, cwd: Path, timeout: int = 300) -> dict:
                 "stderr": str(e), "command": raw_cmd}
 
 
-def run_qa(sub_feature_id: int) -> dict:
-    """
-    Run vet → lint → test in order against the project root.
-    All commands read from project_config so they work for any project type.
-    """
-    root = PROJECT_ROOT
+def run_qa() -> dict:
+    """Run vet -> lint -> test against the target project root."""
+    root = TARGET_PROJECT_ROOT
     vet_cmd  = get_project_config("qa_vet_command",  "make vet")
     lint_cmd = get_project_config("qa_lint_command", "make lint")
     test_cmd = get_project_config("qa_test_command", "make test")
 
-    results = {}
-    results["vet"]   = _run_command(vet_cmd,  root, timeout=120)
-    results["lint"]  = _run_command(lint_cmd, root, timeout=120)
-    results["tests"] = _run_command(test_cmd, root, timeout=300)
+    results = {
+        "vet":   _run_command(vet_cmd,  root, timeout=120),
+        "lint":  _run_command(lint_cmd, root, timeout=120),
+        "tests": _run_command(test_cmd, root, timeout=300),
+    }
 
     return {
         "vet_passed":   results["vet"]["success"],
@@ -60,17 +57,13 @@ def run_qa(sub_feature_id: int) -> dict:
         "tests_passed": results["tests"]["success"],
         "all_passed":   all(r["success"] for r in results.values()),
         "details":      results,
-        "commands_used": {
-            "vet": vet_cmd, "lint": lint_cmd, "test": test_cmd,
-        },
+        "commands_used": {"vet": vet_cmd, "lint": lint_cmd, "test": test_cmd},
     }
 
 
 def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--sub-feature-id", required=True, type=int)
-    args = p.parse_args()
-    print(json.dumps(run_qa(args.sub_feature_id)))
+    argparse.ArgumentParser().parse_args()
+    print(json.dumps(run_qa()))
 
 
 if __name__ == "__main__":

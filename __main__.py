@@ -4,19 +4,15 @@ Single entry point for the Gini agent system.
 
     python -m agent status           # Print live session summary from SQLite DB
 
-Every other capability (session lifecycle, decompose, QA, swagger/doc writing,
-Redmine, git commit/push-approval) is its own CLI module — see:
+Every other capability is its own flat CLI module — see:
 
-    python -m agent.builder.main --help
-    python -m agent.builder.qa --help
-    python -m agent.builder.swagger --help
-    python -m agent.builder.feature_writer --help
-    python -m agent.analyser.decomposer.main --help
-    python -m agent.analyser.researcher.main --help
-    python -m agent.analyser.manager.main --help
-    python -m agent.utilities.redmine --help
-    python -m agent.utilities.git_agent --help
-    python -m agent.utilities.codebase_scanner --help
+    python -m agent.state --help
+    python -m agent.qa --help
+    python -m agent.swagger --help
+    python -m agent.docs_writer --help
+    python -m agent.redmine --help
+    python -m agent.git_agent --help
+    python -m agent.researcher --help
 
 When run as `python -m agent`, Python adds the parent of agent/ to sys.path,
 so all agent.* imports work without any manual path manipulation here.
@@ -24,20 +20,15 @@ so all agent.* imports work without any manual path manipulation here.
 
 import argparse
 import json
-import sys
 
 
 def _cmd_status(_args) -> None:
-    from agent.communication import db
+    from agent import state
 
-    db.init_db()
-    sessions = db.get_sessions_summary()
-    cache = db.get_cache_summary()
-    pending_push_approvals = db.list_push_approvals(status="pending")
+    state.init_db()
     print(json.dumps({
-        "sessions": sessions,
-        "cache": cache,
-        "pending_push_approvals": pending_push_approvals,
+        "sessions": state.get_sessions_summary(),
+        "pending_push_approvals": state.list_push_approvals(status="pending"),
     }, indent=2, default=str))
 
 
@@ -49,7 +40,7 @@ def main() -> None:
         epilog="Examples:\n  python -m agent status               # show session DB\n",
     )
     sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("status", help="Print session + cache summary from SQLite DB")
+    sub.add_parser("status", help="Print session + push-approval summary from SQLite DB")
 
     args = p.parse_args()
     {"status": _cmd_status}[args.command](args)

@@ -3,13 +3,11 @@
 
 import argparse
 import json
-import sys
-from pathlib import Path
 
-from agent._bootstrap import PROJECT_ROOT  # sets sys.path
+from agent._bootstrap import TARGET_PROJECT_ROOT  # sets sys.path
 import yaml
-from agent.communication import db
-from agent.utilities.file_ops import swagger_path, ensure_dir
+from agent import state
+from agent.file_ops import swagger_path, ensure_dir
 
 _OPENAPI_SKELETON = {
     "openapi": "3.0.3",
@@ -22,7 +20,7 @@ _OPENAPI_SKELETON = {
 }
 
 
-def load_or_create(feature_name: str) -> dict:
+def load_or_create(feature_name: str):
     path = swagger_path(feature_name)
     if path.exists():
         with open(path) as f:
@@ -38,28 +36,16 @@ def load_or_create(feature_name: str) -> dict:
     return doc, path
 
 
-def append_endpoints(sub_feature_id: int, endpoints: list, feature_name: str):
+def append_endpoints(session_id: str, sub_feature_id: int, endpoints: list, feature_name: str) -> str:
     """
-    endpoints is a list of dicts:
-    [
-      {
-        "path": "/payments/initiate",
-        "method": "post",
-        "summary": "Initiate payment",
-        "tags": ["Payments"],
-        "request_body": {...},    # optional, maps to requestBody
-        "responses": {...},       # required
-        "parameters": [...]       # optional
-      }
-    ]
+    endpoints: [{"path", "method", "summary", "tags", "request_body"?, "responses", "parameters"?}]
     """
     doc, path = load_or_create(feature_name)
 
     for ep in endpoints:
         route = ep["path"]
         method = ep["method"].lower()
-        if route not in doc["paths"]:
-            doc["paths"][route] = {}
+        doc["paths"].setdefault(route, {})
 
         operation = {
             "summary": ep.get("summary", ""),
@@ -78,22 +64,21 @@ def append_endpoints(sub_feature_id: int, endpoints: list, feature_name: str):
     with open(path, "w") as f:
         yaml.dump(doc, f, sort_keys=False, allow_unicode=True)
 
-    # Update builder_data with swagger path
-    rel = str(path.relative_to(PROJECT_ROOT))
-    db.update_sub_feature(sub_feature_id, swagger_path=rel)
-
+    rel = str(path.relative_to(TARGET_PROJECT_ROOT))
+    state.update_sub_feature(session_id, sub_feature_id, swagger_path=rel)
     return rel
 
 
 def main():
     p = argparse.ArgumentParser(description="Swagger YAML builder")
+    p.add_argument("--session-id", required=True)
     p.add_argument("--sub-feature-id", required=True, type=int)
     p.add_argument("--feature-name", required=True)
     p.add_argument("--endpoints", required=True, help="JSON array of endpoint definitions")
     args = p.parse_args()
 
     endpoints = json.loads(args.endpoints)
-    rel_path = append_endpoints(args.sub_feature_id, endpoints, args.feature_name)
+    rel_path = append_endpoints(args.session_id, args.sub_feature_id, endpoints, args.feature_name)
     print(json.dumps({"swagger_path": rel_path, "endpoints_added": len(endpoints)}))
 
 

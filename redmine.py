@@ -11,9 +11,9 @@ from agent._bootstrap import PROJECT_ROOT as _root  # sets sys.path
 import httpx
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception
 
-from agent.communication import db as _db
+from agent import state as _state
 
-_CONFIG_PATH = Path(__file__).parent.parent / "config.env"
+_CONFIG_PATH = Path(__file__).parent / "config.env"
 
 
 def _load_config():
@@ -67,7 +67,7 @@ _retry = retry(
 def fetch_ticket(ticket_id: str, no_cache: bool = False) -> dict:
     """Fetch a Redmine issue. Returns the issue dict. Retries on 5xx/network errors."""
     if not no_cache:
-        cached = _db.get_redmine_cache(ticket_id)
+        cached = _state.get_redmine_cache(ticket_id)
         if cached:
             return cached
 
@@ -76,7 +76,7 @@ def fetch_ticket(ticket_id: str, no_cache: bool = False) -> dict:
         resp = client.get(url, headers=_headers())
     resp.raise_for_status()
     data = resp.json()["issue"]
-    _db.save_redmine_cache(ticket_id, data)
+    _state.save_redmine_cache(ticket_id, data)
     return data
 
 
@@ -89,7 +89,7 @@ def update_description(ticket_id: str, description: str) -> dict:
         resp = client.put(url, headers=_headers(), json=payload)
     resp.raise_for_status()
     fresh = fetch_ticket(ticket_id, no_cache=True)
-    _db.save_redmine_cache(ticket_id, fresh)
+    _state.save_redmine_cache(ticket_id, fresh)
     return {"updated": True, "ticket_id": ticket_id}
 
 

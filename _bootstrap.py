@@ -6,7 +6,6 @@ Imported BEFORE any other agent.* module. Centralises:
   - PROJECT_ROOT    — the agent package's own repo root
   - TARGET_PROJECT_ROOT — the project being worked ON (may differ in standalone mode)
   - AGENT_DATA_DIR  — where session.db and other agent data live
-  - AGENT_WORKTREES_DIR — where per-session git worktrees are created
 
 Usage in any agent module:
     from agent._bootstrap import PROJECT_ROOT, TARGET_PROJECT_ROOT
@@ -63,11 +62,7 @@ TARGET_PROJECT_ROOT: Path = Path(_tgt).resolve() if _tgt else PROJECT_ROOT
 
 # Where session.db and agent data files are stored
 _data = os.environ.get("AGENT_DATA_DIR", "").strip()
-AGENT_DATA_DIR: Path = Path(_data).resolve() if _data else (_AGENT_DIR / "communication")
-
-# Where per-session git worktrees are created (sibling of the target project)
-_wt = os.environ.get("AGENT_WORKTREES_DIR", "").strip()
-AGENT_WORKTREES_DIR: Path = Path(_wt).resolve() if _wt else (TARGET_PROJECT_ROOT.parent / ".agent-worktrees")
+AGENT_DATA_DIR: Path = Path(_data).resolve() if _data else _AGENT_DIR
 
 # Idempotent sys.path insertion
 _root_str = str(PROJECT_ROOT)

@@ -14,10 +14,10 @@ venv/
 env/
 
 # Agent runtime data (not source)
-communication/session.db
-communication/session.db-wal
-communication/session.db-shm
-communication/*.db
+session.db
+session.db-wal
+session.db-shm
+*.db
 
 # Secrets — never commit config.env (only config.env.example)
 config.env
